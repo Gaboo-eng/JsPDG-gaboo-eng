@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Organizador de imágenes</title>
+	<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+	<style>
+		:root {
+			color-scheme: light;
+			font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+			color: #172033;
+			background: #f2f5f9;
+		}
+		* { box-sizing: border-box; }
+		body { margin: 0; min-width: 320px; }
+		header {
+			position: sticky;
+			top: 0;
+			z-index: 5;
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			justify-content: space-between;
+			gap: 12px;
+			padding: 14px clamp(14px, 4vw, 36px);
+			background: #fff;
+			box-shadow: 0 2px 12px #17203318;
+		}
+		h1 { margin: 0; font-size: clamp(1rem, 3vw, 1.3rem); }
+		.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+		button, .upload-button {
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			min-height: 40px;
+			padding: 9px 14px;
+			border: 0;
+			border-radius: 8px;
+			color: #fff;
+			background: #2857d5;
+			font: inherit;
+			font-weight: 650;
+			cursor: pointer;
+		}
+		button:hover, .upload-button:hover { filter: brightness(.93); }
+		button:focus-visible, .upload-button:focus-within { outline: 3px solid #9db5ff; outline-offset: 2px; }
+		#clearButton { background: #c43b45; }
+		#printButton { background: #34445f; }
+		#fileInput { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+		main { padding: 20px 16px 40px; }
+		.toolbar-info {
+			max-width: 900px;
+			margin: 0 auto 18px;
+			display: flex;
+			flex-wrap: wrap;
+			justify-content: space-between;
+			gap: 8px;
+			color: #526078;
+			font-size: .92rem;
+		}
+		#status { color: #2857d5; }
+		#preview { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+		.sheet {
+			width: min(210mm, 100%);
+			aspect-ratio: 210 / 297;
+			padding: 5mm 3mm;
+			overflow: hidden;
+			background: #fff;
+			box-shadow: 0 5px 24px #17203320;
+		}
+		.grid {
+			display: grid;
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+			grid-auto-rows: auto;
+			align-content: start;
+		}
+		.photo {
+			position: relative;
+			width: 100%;
+			aspect-ratio: 51 / 41;
+			padding: .98%;
+			overflow: hidden;
+			background: #fff;
+		}
+		.photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+		.remove-photo {
+			position: absolute;
+			top: 3px;
+			right: 3px;
+			min-height: 26px;
+			width: 26px;
+			padding: 0;
+			border-radius: 50%;
+			background: #c43b45;
+			font-size: 17px;
+			line-height: 1;
+		}
+		.empty {
+			max-width: 500px;
+			padding: 32px 20px;
+			border: 2px dashed #b9c3d3;
+			border-radius: 14px;
+			color: #526078;
+			text-align: center;
+		}
+		@media (max-width: 540px) {
+			header { position: static; }
+			.actions { width: 100%; }
+			.actions > * { flex: 1 1 calc(50% - 8px); }
+			.sheet { padding: 2.38%; }
+			.toolbar-info { font-size: .82rem; }
+		}
+		@page { size: A4 portrait; margin: 0; }
+		@media print {
+			html, body { width: 210mm; margin: 0; background: #fff; }
+			header, .toolbar-info, .remove-photo, .empty { display: none !important; }
+			main { padding: 0; }
+			#preview { display: block; }
+			.sheet {
+				width: 210mm;
+				height: 297mm;
+				aspect-ratio: auto;
+				margin: 0;
+				padding: 5mm 3mm;
+				box-shadow: none;
+				break-after: page;
+				page-break-after: always;
+			}
+			.grid {
+				grid-template-columns: repeat(4, 51mm);
+				grid-auto-rows: 41mm;
+			}
+			.sheet:last-child { break-after: auto; page-break-after: auto; }
+		}
+	</style>
+</head>
+<body>
+	<header>
+		<h1>Imágenes en hoja A4</h1>
+		<div class="actions">
+			<label class="upload-button" for="fileInput">＋ Agregar imágenes</label>
+			<input id="fileInput" type="file" accept="image/*" multiple>
+			<button id="printButton" type="button">Imprimir</button>
+			<button id="pdfButton" type="button">Descargar PDF</button>
+			<button id="clearButton" type="button">Eliminar todo</button>
+		</div>
+	</header>
+	<main>
+		<div class="toolbar-info">
+			<span id="count">0 imágenes · 0 páginas</span>
+			<span id="status" role="status" aria-live="polite">Cada imagen ocupa 5 × 4 cm y tiene 0,5 mm de margen por lado. También puedes pegar con Ctrl+V.</span>
+		</div>
+		<section id="preview" aria-label="Vista previa del documento A4">
+			<div class="empty">Agrega imágenes para ver la vista previa de tu documento.</div>
+		</section>
+	</main>
+	<script>
+		(() => {
+			const fileInput = document.getElementById('fileInput');
+			const preview = document.getElementById('preview');
+			const countLabel = document.getElementById('count');
+			const status = document.getElementById('status');
+			const images = [];
+			const perPage = 28;
+
+			function render() {
+				preview.replaceChildren();
+				const pageCount = Math.ceil(images.length / perPage);
+				countLabel.textContent = `${images.length} imágenes · ${pageCount} ${pageCount === 1 ? 'página' : 'páginas'}`;
+				if (!images.length) {
+					const empty = document.createElement('div');
+					empty.className = 'empty';
+					empty.textContent = 'Agrega imágenes para ver la vista previa de tu documento.';
+					preview.append(empty);
+					return;
+				}
+				for (let page = 0; page < pageCount; page++) {
+					const sheet = document.createElement('article');
+					sheet.className = 'sheet';
+					sheet.setAttribute('aria-label', `Página ${page + 1}`);
+					const grid = document.createElement('div');
+					grid.className = 'grid';
+					images.slice(page * perPage, (page + 1) * perPage).forEach((item) => {
+						const cell = document.createElement('div');
+						cell.className = 'photo';
+						const img = document.createElement('img');
+						img.src = item.src;
+						img.alt = item.name;
+						const remove = document.createElement('button');
+						remove.className = 'remove-photo';
+						remove.type = 'button';
+						remove.setAttribute('aria-label', `Eliminar ${item.name}`);
+						remove.textContent = '×';
+						remove.addEventListener('click', () => {
+							images.splice(images.indexOf(item), 1);
+							render();
+						});
+						cell.append(img, remove);
+						grid.append(cell);
+					});
+					sheet.append(grid);
+					preview.append(sheet);
+				}
+			}
+
+			function imageAsJpeg(file) {
+				return new Promise((resolve, reject) => {
+					const source = URL.createObjectURL(file);
+					const image = new Image();
+					image.onload = () => {
+						const canvas = document.createElement('canvas');
+						canvas.width = image.naturalWidth;
+						canvas.height = image.naturalHeight;
+						const context = canvas.getContext('2d');
+						context.fillStyle = '#fff';
+						context.fillRect(0, 0, canvas.width, canvas.height);
+						context.drawImage(image, 0, 0);
+						URL.revokeObjectURL(source);
+						resolve({ src: canvas.toDataURL('image/jpeg', 0.92), name: file.name, width: canvas.width, height: canvas.height });
+					};
+					image.onerror = () => { URL.revokeObjectURL(source); reject(new Error(`No se pudo leer ${file.name}`)); };
+					image.src = source;
+				});
+			}
+
+			async function addImages(files) {
+				const imageFiles = files.filter(file => file && file.type.startsWith('image/'));
+				if (!imageFiles.length) return;
+				status.textContent = 'Cargando imágenes…';
+				const results = await Promise.allSettled(imageFiles.map(imageAsJpeg));
+				results.forEach(result => {
+					if (result.status === 'fulfilled') images.push(result.value);
+				});
+				const failed = results.filter(result => result.status === 'rejected').length;
+				render();
+				status.textContent = failed ? `${failed} imagen(es) no se pudieron cargar.` : 'Vista previa actualizada.';
+			}
+
+			fileInput.addEventListener('change', async (event) => {
+				await addImages(Array.from(event.target.files || []));
+				fileInput.value = '';
+			});
+
+			document.addEventListener('paste', async (event) => {
+				const files = Array.from(event.clipboardData && event.clipboardData.items || [])
+					.filter(item => item.type.startsWith('image/'))
+					.map(item => item.getAsFile())
+					.filter(Boolean);
+				if (!files.length) return;
+				event.preventDefault();
+				await addImages(files);
+			});
+
+			document.getElementById('clearButton').addEventListener('click', () => {
+				images.length = 0;
+				render();
+				status.textContent = 'Se eliminaron todas las imágenes.';
+			});
+
+			document.getElementById('printButton').addEventListener('click', () => {
+				if (!images.length) { status.textContent = 'Agrega imágenes antes de imprimir.'; return; }
+				window.print();
+			});
+
+			document.getElementById('pdfButton').addEventListener('click', () => {
+				if (!images.length) { status.textContent = 'Agrega imágenes antes de descargar el PDF.'; return; }
+				const JsPDF = window.jspdf && window.jspdf.jsPDF;
+				if (!JsPDF) { status.textContent = 'No se pudo cargar jsPDF. Revisa tu conexión a internet.'; return; }
+				const pdf = new JsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+				images.forEach((item, index) => {
+					if (index && index % perPage === 0) pdf.addPage('a4', 'portrait');
+					const position = index % perPage;
+					const column = position % 4;
+					const row = Math.floor(position / 4);
+					const boxX = 3.5 + column * 51;
+					const boxY = 5.5 + row * 41;
+					const scale = Math.min(50 / item.width, 40 / item.height);
+					const width = item.width * scale;
+					const height = item.height * scale;
+					pdf.addImage(item.src, 'JPEG', boxX + (50 - width) / 2, boxY + (40 - height) / 2, width, height);
+				});
+				pdf.save('imagenes-a4.pdf');
+				status.textContent = 'PDF descargado.';
+			});
+		})();
+	</script>
+</body>
+</html>
